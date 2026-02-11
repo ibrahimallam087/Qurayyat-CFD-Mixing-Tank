@@ -1,0 +1,185 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+import os
+
+# ======================================================
+# CREATE OUTPUT DIRECTORY (ALWAYS BESIDE SCRIPT)
+# ======================================================
+script_dir = os.path.dirname(os.path.abspath(__file__))
+plots_dir = os.path.join(script_dir, "plots")
+
+if not os.path.exists(plots_dir):
+    os.makedirs(plots_dir)
+
+def save_plot(filename):
+    """Save plot inside /plots folder in high quality"""
+    fullpath = os.path.join(plots_dir, filename)
+    plt.savefig(fullpath, dpi=600, bbox_inches="tight")
+    print("Saved:", fullpath)
+
+# ======================================================
+# PLOT STYLE
+# ======================================================
+mpl.rcParams.update({
+    "font.family": "serif",
+    "font.serif": ["Times New Roman"],
+    "axes.labelsize": 14,
+    "axes.titlesize": 16,
+    "legend.fontsize": 11,
+    "xtick.labelsize": 12,
+    "ytick.labelsize": 12,
+})
+
+# ======================================================
+# USER INPUTS
+# ======================================================
+VOLUME = 5.7e4
+FLOWRATE = 0.694
+C0 = 1.0
+
+# ======================================================
+# ================= RTD ANALYSIS =======================
+# ======================================================
+
+print("\nReading tracer.csv ...")
+
+df = pd.read_csv("tracer.csv", sep=None, engine="python")
+df.columns = df.columns.str.strip()
+
+# detect columns automatically
+time_col = [c for c in df.columns if "time" in c.lower()][0]
+conc_col = [c for c in df.columns if "concentration" in c.lower()][0]
+
+time = df[time_col].values
+C = df[conc_col].values
+
+# normalize
+F = C / C0
+
+# find t10 and t90
+def find_time(F, time, value):
+    return np.interp(value, F, time)
+
+t10 = find_time(F, time, 0.10)
+t90 = find_time(F, time, 0.90)
+
+# theoretical detention time
+TDT = VOLUME / FLOWRATE
+
+# indicators
+baffle_factor = t10 / TDT
+morrill_index = t90 / t10
+
+print("\n===== HYDRAULIC RESULTS =====")
+print(f"TDT  = {TDT:.1f} s ({TDT/3600:.2f} hr)")
+print(f"t10  = {t10:.1f} s")
+print(f"t90  = {t90:.1f} s")
+print(f"Baffling Factor (t10/TDT) = {baffle_factor:.3f}")
+print(f"Morrill Index (t90/t10)   = {morrill_index:.3f}")
+
+# ================= RTD PLOT =================
+plt.figure(figsize=(9,6))
+
+plt.plot(time, F, color="navy", linewidth=2.5, label="Outlet Concentration")
+
+# thresholds
+plt.axhline(0.1, linestyle="--", color="orange", linewidth=1.5)
+plt.axhline(0.9, linestyle="--", color="green", linewidth=1.5)
+
+# vertical lines
+plt.axvline(t10, linestyle=":", color="orange", linewidth=2)
+plt.axvline(t90, linestyle=":", color="green", linewidth=2)
+plt.axvline(TDT, linestyle="--", color="black", linewidth=2)
+
+# annotation positions
+xrange = max(time) - min(time)
+offset = 0.015 * xrange
+
+bbox = dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.85)
+
+plt.text(t10 + offset, 0.18, f"$t_{{10}}$ = {t10:.0f} s", color="orange", fontsize=11, bbox=bbox)
+plt.text(t90 + offset, 0.82, f"$t_{{90}}$ = {t90:.0f} s", color="green", fontsize=11, bbox=bbox)
+plt.text(TDT + offset, 0.50, f"TDT = {TDT:.0f} s", color="black", fontsize=11, bbox=bbox)
+
+plt.xlabel("Time [s]")
+plt.ylabel("Concentration [kg/m³]")
+plt.title("Residence Time Distribution")
+
+plt.ylim(0,1.02)
+plt.xlim(0,max(time))
+plt.grid(True, alpha=0.25)
+plt.legend(loc="lower right")
+
+plt.tight_layout()
+save_plot("RTD.png")
+plt.close()
+
+# ======================================================
+# =========== STEADY STATE CONVERGENCE =================
+# ======================================================
+
+print("\nReading steady.csv ...")
+
+hist = pd.read_csv("steady.csv", sep=None, engine="python")
+hist.columns = hist.columns.str.strip()
+
+# time column
+time_col = [c for c in hist.columns if "time" in c.lower()][0]
+t = hist[time_col].values
+
+# Mean kinetic energy
+mke_col = [c for c in hist.columns if "Mean Kinetic Energy" in c and "Turbulent" not in c][0]
+MKE = hist[mke_col].values
+
+# Turbulent kinetic energy
+tke_col = [c for c in hist.columns if "Turbulent Kinetic Energy" in c][0]
+TKE = hist[tke_col].values
+
+# velocity planes
+vel_cols = [c for c in hist.columns if "Average Normal Velocity" in c]
+
+# -------- MKE Plot --------
+plt.figure(figsize=(9,6))
+plt.plot(t, MKE, color="navy", linewidth=2)
+plt.xlabel("Time [s]")
+plt.ylabel("Mass-averaged Fluid Mean Kinetic Energy [J/kg]")
+plt.title("Mean Kinetic Energy Convergence")
+plt.grid(True, alpha=0.25)
+plt.tight_layout()
+save_plot("Mean_Kinetic_Energy.png")
+plt.close()
+
+# -------- TKE Plot --------
+plt.figure(figsize=(9,6))
+plt.plot(t, TKE, color="darkgreen", linewidth=2)
+plt.xlabel("Time [s]")
+plt.ylabel("Mass-averaged Turbulent Kinetic Energy [J/kg]")
+plt.title("Turbulent Kinetic Energy Convergence")
+plt.grid(True, alpha=0.25)
+plt.tight_layout()
+save_plot("Turbulent_Kinetic_Energy.png")
+plt.close()
+
+# -------- Plane Velocities --------
+plt.figure(figsize=(9,6))
+
+colors = ["navy","darkred","darkgreen","purple","teal","orange"]
+
+for i, col in enumerate(vel_cols):
+    plt.plot(t, hist[col].values,
+             linewidth=2,
+             color=colors[i%len(colors)],
+             label=col.replace("R","Plane "))
+
+plt.xlabel("Time [s]")
+plt.ylabel("Average Normal Velocity [m/s]")
+plt.title("Monitoring Plane Velocity Convergence")
+plt.grid(True, alpha=0.25)
+plt.legend()
+plt.tight_layout()
+save_plot("Plane_Velocities.png")
+plt.close()
+
+print("\nAll plots successfully saved inside the 'plots' folder.")
